@@ -15,7 +15,7 @@ use serde::Serialize;
 use tantivy::tokenizer::{TokenStream, Tokenizer};
 
 use crate::detect::{Detector, Detectors};
-use crate::lang::{DocLang, Folding, WordTokenizer};
+use crate::lang::{compound_parts, fold, DocLang, Folding, WordTokenizer};
 use crate::query::{Clause, ParsedQuery};
 
 /// Scanning stops after this many bytes (huge logs, dumps).
@@ -137,6 +137,10 @@ impl Default for MatchOptions {
     }
 }
 
+/// Shortest word looked for inside file names (BUG-082): "pdf" yes, but "a"
+/// or "de" would be in almost every name.
+pub const NAME_PART_MIN: usize = 3;
+
 /// Regular expressions above this compiled size are refused.
 const MAX_REGEX_BYTES: usize = 10 * 1024 * 1024;
 
@@ -145,6 +149,9 @@ pub struct Matcher {
     words: HashSet<String>,
     /// Query words as typed (case-sensitive mode).
     raw_words: HashSet<String>,
+    /// Words looked for inside file names (BUG-082), folded and as typed:
+    /// the words typed in the box, not the terms of a list.
+    name_words: Vec<(String, String)>,
     /// Per language: stem → lengths of the query words that produced it.
     stems: HashMap<DocLang, HashMap<String, Vec<usize>>>,
     fuzzy: Vec<(String, usize)>,
@@ -166,6 +173,7 @@ impl Matcher {
         let mut matcher = Matcher {
             words: HashSet::new(),
             raw_words: HashSet::new(),
+            name_words: Vec::new(),
             stems: HashMap::new(),
             fuzzy: Vec::new(),
             phrases: Vec::new(),
@@ -233,10 +241,27 @@ impl Matcher {
                     }
                 }
             }
+            if !exact && !matches!(clause, Clause::Phrase(_)) && word.chars().count() >= NAME_PART_MIN {
+                matcher.name_words.push((word.clone(), raw.trim().to_owned()));
+            }
             matcher.raw_words.insert(raw.trim().to_owned());
             matcher.words.insert(word);
         }
         Ok(matcher)
+    }
+
+    /// A searched word anywhere in a file name, like the Explorer: "monkey"
+    /// in "Bloons_Supermonkey_2.apks" (BUG-082). Words of fewer than
+    /// [`NAME_PART_MIN`] letters must be whole words of the name.
+    pub fn in_name(&self, name: &str) -> bool {
+        if self.name_words.is_empty() {
+            return false;
+        }
+        if self.options.case_sensitive {
+            return self.name_words.iter().any(|(_, raw)| name.contains(raw.as_str()));
+        }
+        let folded = fold(name);
+        self.name_words.iter().any(|(w, _)| folded.contains(w.as_str()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -361,6 +386,16 @@ impl Matcher {
             let verdict = *judged.entry(raw).or_insert_with(|| self.judge(tok, raw, lang, stems, &stem_lens));
             if let Some(fuzzy) = verdict {
                 ranges.push(Match { range: tok.range.clone(), fuzzy });
+                continue;
+            }
+            // A word joined by "_": its pieces, as the index has them (BUG-082).
+            for part in compound_parts(raw) {
+                let range = tok.range.start + part.start..tok.range.start + part.end;
+                let piece = &scan[range.clone()];
+                let piece_tok = Tok { folded: fold(piece), range };
+                if let Some(fuzzy) = *judged.entry(piece).or_insert_with(|| self.judge(&piece_tok, piece, lang, stems, &stem_lens)) {
+                    ranges.push(Match { range: piece_tok.range, fuzzy });
+                }
             }
         }
         for re in &self.regexes {
@@ -665,6 +700,29 @@ mod tests {
         assert_eq!(found.iter().map(|x| x.fuzzy).collect::<Vec<_>>(), [false, true]);
         let s = snippets(text, &found, 1);
         assert_eq!(s[0].text, "Le ⟦paiement⟧ du contrat. Le ⟪paiemant⟫ est en retard.");
+    }
+
+    /// BUG-082: a word is found inside a word joined by "_", the whole word
+    /// is still found whole; a file name is searched like in the Explorer.
+    #[test]
+    fn words_joined_by_underscores_and_file_names() {
+        let text = "Bloons_Supermonkey_2_v1.8.3 et facture_2024";
+        assert_eq!(hits("supermonkey", false, text, DocLang::En), ["Supermonkey"]);
+        assert_eq!(hits("facture_2024", false, text, DocLang::Fr), ["facture_2024"]);
+        assert_eq!(hits("facture", false, text, DocLang::Fr), ["facture"]);
+        assert_eq!(hits("supermonky", true, text, DocLang::En), ["Supermonkey"], "typo tolerance on the pieces");
+        let case = MatchOptions { case_sensitive: true, ..Default::default() };
+        assert_eq!(hits_with("Supermonkey", case, text, DocLang::En), ["Supermonkey"]);
+        assert!(hits_with("supermonkey", case, text, DocLang::En).is_empty());
+
+        let name = "Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks";
+        let matcher = |q: &str, options| Matcher::new(&parse(q), options).unwrap();
+        assert!(matcher("monkey", MatchOptions::default()).in_name(name));
+        assert!(matcher("BLOONS", MatchOptions::default()).in_name(name));
+        assert!(!matcher("v8", MatchOptions::default()).in_name(name), "too short to be looked for inside a name");
+        assert!(!matcher("MONKEY", case).in_name(name), "Aa: exact spelling");
+        assert!(matcher("monkey", case).in_name(name), "\"Supermonkey\" holds \"monkey\" as written");
+        assert!(matcher("Super", case).in_name(name));
     }
 
     #[test]

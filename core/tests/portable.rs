@@ -46,7 +46,8 @@ fn a_new_drive_letter_moves_sites_indexes_and_saved_searches() {
 
     // The drive is now `other`: everything follows, found at once.
     let moved = move_drive(data.path(), data.path(), &here, other).unwrap();
-    assert_eq!(moved, DriveMove { sites: 1, documents: 2 });
+    // devis.txt, the ZIP's entry and the ZIP itself (BUG-082).
+    assert_eq!(moved, DriveMove { sites: 1, documents: 3 });
     let engine = Engine::open(data.path()).unwrap();
     let site = engine.sites().into_iter().find(|s| s.id == id).unwrap();
     assert!(site.roots[0].starts_with(other), "{:?}", site.roots);
@@ -67,6 +68,6 @@ fn a_new_drive_letter_moves_sites_indexes_and_saved_searches() {
     assert_eq!(back, before.iter().map(|p| upper_drive(p)).collect::<Vec<_>>());
     // The manifest matches the files again: an update finds nothing to do.
     let site = engine.index_site(&id, &[], &AtomicBool::new(false), &|_| {}).unwrap();
-    assert_eq!(site.doc_count, 2);
+    assert_eq!(site.doc_count, 3, "with the ZIP's own name document (BUG-082)");
     assert_eq!(search(&engine, &id, "toiture").len(), 1);
 }

@@ -90,10 +90,13 @@ fn a_scanned_pdf_is_read_page_by_page() {
 #[test]
 fn icons_are_not_read() {
     let (_, site, _) = engine();
-    // facture, recu, اعلان and the scanned PDF; icone.png (64 px) is ignored.
-    assert_eq!(site.doc_count, 4, "{:?}", site.skipped);
+    // facture, recu, اعلان and the scanned PDF; icone.png (64 px) is not
+    // read, only found by its name (BUG-082).
+    assert_eq!(site.doc_count, 5, "{:?}", site.skipped);
     let req = SearchRequest { name_pattern: "icone*".into(), ..Default::default() };
-    assert!(engine().0.search(std::slice::from_ref(&site.id), &req).unwrap().hits.is_empty());
+    let hits = engine().0.search(std::slice::from_ref(&site.id), &req).unwrap().hits;
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].snippets.is_empty(), "no text read in the icon");
 }
 
 /// Lot 6.6: the words found are located on the image (boxes as fractions).

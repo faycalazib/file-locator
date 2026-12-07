@@ -212,7 +212,10 @@
       "archive": "Archives",
       "email": "Emails",
       "folder": "Folder",
-      "image": "Images"
+      "image": "Images",
+      "video": "Videos",
+      "audio": "Audio",
+      "misc": "Other files"
     },
     "size": "Size",
     "sizes": {
@@ -379,6 +382,8 @@
     "loading": "Loading…",
     "skipped": "Lines skipped",
     "folder": "This is a folder. “Open” shows it in the Explorer.",
+    "nameOnly": "Prospector does not read what is inside this kind of file: it was found by its name.",
+    "noText": "No text could be read in this file: it was found by its name.",
     "openAtLine": "Open at line {line}",
     "openAtLineHint": "In your code editor (Settings → Windows integration)",
     "lineLink": "Open at line {line} in the editor",

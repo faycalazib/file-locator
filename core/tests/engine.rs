@@ -54,9 +54,13 @@ fn indexes_every_supported_file_and_counts_the_others() {
     // .gz, .bz2, 2 tar.gz entries, a .jar entry and a protected PDF.
     // Lot 5.4 adds 12: attachments of the existing .msg files (4), a .msg with
     // its attached .doc (2), an .eml with 2 attachments (3), an mbox (3).
-    // node_modules is excluded.
-    let ocr = if prospector_core::extract::ocr::enabled() { 4 } else { 0 };
-    assert_eq!(site.doc_count, 54 + ocr, "indexed documents");
+    // node_modules is excluded. That is 54, +4 with the OCR.
+    // BUG-082: every file is found by its name. Each container gets a
+    // document of its own (6 archives, bomb.zip, .gz, .bz2, the pst, the
+    // mbox: 11) and so does each file that gives no text (2 damaged, 1
+    // binary, the icon without text: 4). Without the OCR, the 4 images and
+    // the scanned PDF are found by their name instead: 73 either way.
+    assert_eq!(site.doc_count, 73, "indexed documents");
     assert_eq!(site.skipped.get("binary"), Some(&1));
     assert_eq!(site.skipped.get("corrupt"), Some(&2));
     assert!(site.last_indexed.is_some());

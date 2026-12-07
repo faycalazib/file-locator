@@ -90,7 +90,16 @@ fn names_ignore_case_and_accents_arabic_included() {
 #[test]
 fn documents_in_an_archive_answer_to_the_archive_name() {
     let rar = both(req("", "*.rar"));
-    assert_eq!(rar, ["archives/devis-chantier.rar › devis/terrassement.txt", "archives/devis-chantier.rar › notes/lisez-moi.md"]);
+    // The archives themselves too, the protected one included (BUG-082).
+    assert_eq!(
+        rar,
+        [
+            "archives/devis-chantier.rar",
+            "archives/devis-chantier.rar › devis/terrassement.txt",
+            "archives/devis-chantier.rar › notes/lisez-moi.md",
+            "archives/verrouille.rar"
+        ]
+    );
     // …and to their own name.
     assert_eq!(both(req("", "lisez-moi*")), ["archives/devis-chantier.rar › notes/lisez-moi.md"]);
 }

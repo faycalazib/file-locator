@@ -63,6 +63,27 @@ impl ExtractedDoc {
     fn whole(kind: FileKind, text: String) -> Self {
         Self { inner: None, kind, size: None, modified: None, text }
     }
+
+    /// The file itself, without text: found by its name (BUG-082). For the
+    /// families never read (video, audio, other), the files that could not be
+    /// read, and the containers (their entries have their own documents).
+    pub fn name_only(kind: FileKind) -> Self {
+        Self::whole(kind, String::new())
+    }
+}
+
+/// The documents of a file as indexed: what was extracted, plus the file
+/// itself by its name when nothing stands for it (BUG-082). The reason it
+/// could not be read is returned too (`Unsupported` is not a failure).
+pub fn with_file_doc(kind: FileKind, extracted: Result<Vec<ExtractedDoc>, SkipReason>) -> (Vec<ExtractedDoc>, Option<SkipReason>) {
+    let (mut docs, failure) = match extracted {
+        Ok(docs) => (docs, None),
+        Err(reason) => (Vec::new(), Some(reason)),
+    };
+    if !docs.iter().any(|d| d.inner.is_none()) {
+        docs.push(ExtractedDoc::name_only(kind));
+    }
+    (docs, failure)
 }
 
 /// Separator between a container file and a document inside it.
@@ -84,6 +105,8 @@ pub fn is_supported(path: &Path, kind: FileKind) -> bool {
         // Images are read by OCR (Windows), when switched on in Settings.
         FileKind::Image => ocr::enabled(),
         FileKind::Email => matches!(e.as_str(), "eml" | "msg" | "pst" | "ost" | "mbox"),
+        // Found by their name only, never read (BUG-082).
+        FileKind::Video | FileKind::Audio | FileKind::Other => false,
     }
 }
 

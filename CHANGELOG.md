@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 — every file found by its name, 7 December 2026
+
+- **Every file is found by its name**, like in the Explorer: videos, music, APKs, programs, disk images and any other file now enter the index by their name (Prospector still reads only the documents), as do files it cannot read (protected, damaged) and archives themselves. New **Videos**, **Audio** and **Other files** chips.
+- **A word inside a file name**: `monkey` finds `Bloons_Supermonkey_2.apks`, and the parts of names joined by `_` are words of their own (`supermonkey`), in names and in the text alike.
+- After the update, each site is rewritten once with these new words the first time it is opened (from what the index already stores: no file read again, no OCR), so that first search takes a little longer.
+
 ## 1.0.0 — first public version (Windows), 16 October 2026
 
 - **32 themes**: the palette button at the bottom of the side panel opens a menu of light and dark themes (Colored pencils, Sonar, Modeling clay, Notebook, Scrapbook, Brush, Electric, Gold mine…); each one works in Arabic and keeps the PDF report on a white page.

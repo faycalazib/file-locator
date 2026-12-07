@@ -7,7 +7,8 @@
 /** `und`: language not detected (or not one of the four). */
 export type DocLang = 'en' | 'fr' | 'es' | 'ar' | 'und';
 
-export type FileKind = 'pdf' | 'word' | 'excel' | 'powerpoint' | 'text' | 'code' | 'archive' | 'email' | 'image';
+/** `video`, `audio`, `misc` (other files): found by their name only, never read (BUG-082). Not `other`, a plural form in the messages. */
+export type FileKind = 'pdf' | 'word' | 'excel' | 'powerpoint' | 'text' | 'code' | 'archive' | 'email' | 'image' | 'video' | 'audio' | 'misc';
 /** What a result can be: a file of one family, or a folder (found by its name). */
 export type ResultKind = FileKind | 'folder';
 

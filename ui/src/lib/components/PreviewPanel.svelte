@@ -184,6 +184,15 @@
     if (hit && editable) void integration.openInEditor(hit.path, line);
   }
 
+  /**
+   * A file found by its name only (BUG-082): video, audio and other files (`misc`) are
+   * never read; a file that could not be read (protected, damaged) has no
+   * text either. An image keeps its picture.
+   */
+  const NAME_ONLY: readonly string[] = ['video', 'audio', 'misc'];
+  const nameOnly = $derived(hit !== null && NAME_ONLY.includes(hit.kind));
+  const noText = $derived(hit !== null && hit.kind !== 'folder' && !isImage && lines.every((l) => l.segs.every((s) => !s.text.trim())));
+
   const kindKey = $derived(hit ? (`filters.kinds.${hit.kind}` as MessageKey) : null);
   const langKey = $derived(hit ? (`languages.${hit.lang}` as MessageKey) : null);
 </script>
@@ -244,6 +253,8 @@
       {/if}
       {#if hit.kind === 'folder'}
         <p class="folder-note">{t('preview.folder')}</p>
+      {:else if noText}
+        <p class="folder-note">{t(nameOnly ? 'preview.nameOnly' : 'preview.noText')}</p>
       {:else if doc.layout === 'sheet'}
         {#each sections as sheet (sheet.n)}
           <section class="sheet">

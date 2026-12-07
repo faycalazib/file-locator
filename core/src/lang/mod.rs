@@ -4,7 +4,7 @@ mod normalize;
 mod tokenizer;
 
 pub use normalize::fold;
-pub use tokenizer::{Folding, WordTokenizer};
+pub use tokenizer::{compound_parts, Folding, WordTokenizer};
 
 use serde::{Deserialize, Serialize};
 use tantivy::tokenizer::{Language, RemoveLongFilter, Stemmer, TextAnalyzer, TokenStream, TokenizerManager};
@@ -54,9 +54,10 @@ impl DocLang {
         }
     }
 
-    /// Name of the analyzer registered for this language's stemmed field.
+    /// Name of the analyzer registered for this language's stemmed field
+    /// (`_v2`: see [`GENERIC`]).
     pub fn analyzer_name(self) -> String {
-        format!("stem_{}", self.code())
+        format!("stem_{}_v2", self.code())
     }
 }
 
@@ -75,29 +76,42 @@ pub fn detect(text: &str) -> DocLang {
     }
 }
 
-/// Name of the generic analyzer (field `body`, `name`).
-pub const GENERIC: &str = "generic";
+/// Name of the generic analyzer of the index (fields `body`, `name`).
+/// `_v2` (BUG-082): the pieces of words joined by "_" are indexed too. A new
+/// analyzer name changes the schema, so an index of the previous version is
+/// rewritten from its stored text when opened (`index::migrate`).
+pub const GENERIC: &str = "generic_v2";
 
 /// Words longer than this are noise (hashes, base64…).
 const MAX_TOKEN_LEN: usize = 64;
 
+/// The words of a search, whole ("facture_2024" stays one word).
 pub fn generic_analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(WordTokenizer::new(Folding::Full)).filter(RemoveLongFilter::limit(MAX_TOKEN_LEN)).build()
 }
 
+/// A word of a search, stemmed in `lang`.
 pub fn stem_analyzer(lang: DocLang) -> TextAnalyzer {
-    let base = TextAnalyzer::builder(WordTokenizer::new(Folding::StemInput)).filter(RemoveLongFilter::limit(MAX_TOKEN_LEN));
+    stemmed(WordTokenizer::new(Folding::StemInput), lang)
+}
+
+fn stemmed(tokenizer: WordTokenizer, lang: DocLang) -> TextAnalyzer {
+    let base = TextAnalyzer::builder(tokenizer).filter(RemoveLongFilter::limit(MAX_TOKEN_LEN));
     match lang.stemmer_language() {
         Some(language) => base.filter(Stemmer::new(language)).build(),
         None => base.build(),
     }
 }
 
-/// Registers every analyzer on an index's tokenizer manager.
+/// Registers the analyzers of the index on its tokenizer manager: whole
+/// words plus the pieces of words joined by "_".
 pub fn register(manager: &TokenizerManager) {
-    manager.register(GENERIC, generic_analyzer());
+    manager.register(
+        GENERIC,
+        TextAnalyzer::builder(WordTokenizer::with_parts(Folding::Full)).filter(RemoveLongFilter::limit(MAX_TOKEN_LEN)).build(),
+    );
     for lang in DocLang::STEMMED {
-        manager.register(&lang.analyzer_name(), stem_analyzer(lang));
+        manager.register(&lang.analyzer_name(), stemmed(WordTokenizer::with_parts(Folding::StemInput), lang));
     }
 }
 

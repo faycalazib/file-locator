@@ -7,7 +7,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, TopDocs};
 use tantivy::query::{
-    AllQuery, BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery, TermSetQuery,
+    AllQuery, BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, RangeQuery, RegexQuery, TermQuery,
+    TermSetQuery,
 };
 use tantivy::schema::{IndexRecordOption, Value};
 use rayon::prelude::*;
@@ -18,7 +19,7 @@ use crate::facets::{date_field_name, facet_counts, Facets};
 use crate::disk::{attribute_mask, in_range, Digest, DiskCheck};
 use crate::error::Result;
 use crate::extract::split_inner;
-use crate::highlight::{fuzzy_distance, snippets, MatchOptions, Matcher, Snippet};
+use crate::highlight::{fuzzy_distance, snippets, MatchOptions, Matcher, Snippet, NAME_PART_MIN};
 use crate::index::{Fields, SiteIndex};
 use crate::lang::{analyze, generic_analyzer, stem_analyzer, DocLang};
 use crate::error::CoreError;
@@ -339,6 +340,9 @@ pub(crate) struct WordMode<'a> {
     forms: bool,
     /// `ab` off: the indexed words containing each word.
     contains: &'a Contains,
+    /// The word may also be inside a word of the file name, like in the
+    /// Explorer (BUG-082); not for the excluded words.
+    in_names: bool,
 }
 
 /// One word: accent-free `body`, file `name` (boosted), stemmed fields, typos.
@@ -379,6 +383,15 @@ fn word_query(f: &Fields, word: &str, mode: WordMode) -> Option<Box<dyn Query>> 
     if let Some(longer) = mode.contains.0.get(&token).filter(|l| !l.is_empty()) {
         let terms = longer.iter().map(|t| Term::from_field_text(f.body, t));
         should.push(Box::new(BoostQuery::new(Box::new(TermSetQuery::new(terms)), 0.6)));
+    }
+    // Inside a word of the file name ("monkey" → "Supermonkey"), like the
+    // Explorer (BUG-082). The `name` field holds the name's own words, not
+    // its container's (`name_raw` has both): an archive's entries do not all
+    // answer to its name.
+    if mode.in_names && token.chars().count() >= NAME_PART_MIN {
+        if let Ok(inside) = RegexQuery::from_pattern(&format!(".*{}.*", regex::escape(&token)), f.name) {
+            should.push(Box::new(BoostQuery::new(Box::new(inside), 1.5)));
+        }
     }
     if mode.fuzzy && mode.forms {
         let distance = fuzzy_distance(&token);
@@ -422,7 +435,9 @@ fn clause_query(f: &Fields, clause: &Clause, mode: WordMode) -> Option<Box<dyn Q
         Clause::Word(w) => word_query(f, w, mode),
         Clause::Phrase(p) => phrase_query(f, &analyze(&mut generic_analyzer(), p)),
         Clause::Like(w) => word_query(f, w, WordMode { fuzzy: true, ..mode }),
-        Clause::Exact(w) => word_query(f, w, WordMode { fuzzy: false, ..mode }),
+        // A term of a list: exact, and not inside names (2,000 terms would be
+        // 2,000 walks of the names, BUG-082).
+        Clause::Exact(w) => word_query(f, w, WordMode { fuzzy: false, in_names: false, ..mode }),
         // The index narrows to files with every term; the distance is
         // checked on the text afterwards (`QueryLogic`).
         Clause::Near { terms, .. } => {
@@ -454,6 +469,15 @@ impl QueryLogic {
         self.groups.iter().all(|g| g.iter().any(|m| !m.find(text, lang).is_empty()))
             && !self.excluded.iter().any(|m| !m.find(text, lang).is_empty())
     }
+
+    /// Same, the file name counting as a first line of the text (BUG-077),
+    /// a word possibly inside a word of the name (BUG-082): a video, an APK
+    /// is found by its name.
+    pub fn accepts_named(&self, name: &str, text: &str, lang: DocLang) -> bool {
+        let joined = format!("{name}\n{text}");
+        self.groups.iter().all(|g| g.iter().any(|m| m.in_name(name) || !m.find(&joined, lang).is_empty()))
+            && !self.excluded.iter().any(|m| !m.find(&joined, lang).is_empty())
+    }
 }
 
 pub(crate) fn build_query(
@@ -464,7 +488,7 @@ pub(crate) fn build_query(
     prefixes: &[String],
     contains: &Contains,
 ) -> Result<Box<dyn Query>> {
-    let mode = WordMode { fuzzy: req.fuzzy, forms: !req.case_sensitive, contains };
+    let mode = WordMode { fuzzy: req.fuzzy, forms: !req.case_sensitive, contains, in_names: true };
     let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
     if !prefixes.is_empty() {
         let ranges: Vec<Box<dyn Query>> = prefixes.iter().filter_map(|p| prefix_query(f, p)).collect();
@@ -497,7 +521,7 @@ pub(crate) fn build_query(
         if matches!(clause, Clause::Near { .. }) || req.case_sensitive {
             continue;
         }
-        if let Some(q) = clause_query(f, clause, WordMode { fuzzy: false, ..mode }) {
+        if let Some(q) = clause_query(f, clause, WordMode { fuzzy: false, in_names: false, ..mode }) {
             clauses.push((Occur::MustNot, q));
         }
     }
@@ -601,11 +625,14 @@ pub fn search_site(
         let lang_code = first_str(&doc, f.lang);
         let lang = DocLang::from_code(&lang_code).unwrap_or(DocLang::Und);
         let body = first_str(&doc, f.body);
-        if logic.as_ref().is_some_and(|l| !l.accepts(&body, lang)) {
+        let name = first_str(&doc, f.name);
+        // The name counts like in live scan, except with LINES (lines of the text).
+        let accepted = |l: &QueryLogic| if parsed.lines.is_some() { l.accepts(&body, lang) } else { l.accepts_named(&name, &body, lang) };
+        if logic.as_ref().is_some_and(|l| !accepted(l)) {
             return Ok(None);
         }
         let matches = if matcher.is_empty() { Vec::new() } else { matcher.find(&body, lang) };
-        if !matcher.is_empty() && matches.is_empty() && !name_has_word(&matcher, &first_str(&doc, f.name)) {
+        if !matcher.is_empty() && matches.is_empty() && !name_has_word(&matcher, &name) {
             return Ok(None);
         }
         let path = first_str(&doc, f.path);
@@ -665,9 +692,10 @@ pub fn search_site(
     Ok(SiteAnswer { hits, total, detections: totals, facets })
 }
 
-/// Files can also match by name only ("contrat.pdf" with an empty body).
+/// Files can also match by name only ("contrat.pdf" with an empty body),
+/// a word being possibly inside a word of the name (BUG-082).
 fn name_has_word(matcher: &Matcher, name: &str) -> bool {
-    !matcher.find(name, DocLang::Und).is_empty()
+    matcher.in_name(name) || !matcher.find(name, DocLang::Und).is_empty()
 }
 
 /// Stored text of one document, by path.

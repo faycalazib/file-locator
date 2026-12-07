@@ -111,11 +111,16 @@ fn tar_gzip_bzip2_and_jar() {
     assert_eq!(both("javanais"), ["archives/outils.jar › META-INF/README.txt"]);
     // The date of a tar entry comes from the archive.
     assert_eq!(indexed(&req("lampadaires"))[0].modified, 1_710_498_600);
-    // Name criterion: documents inside answer to the archive's name.
+    // Name criterion: documents inside answer to the archive's name, and the
+    // archive itself (BUG-082).
     let names = SearchRequest { name_pattern: "*.tar.gz".into(), ..Default::default() };
     assert_eq!(
         rels(&indexed(&names)),
-        ["archives/sauvegarde.tar.gz › rapports/bilan.txt", "archives/sauvegarde.tar.gz › rapports/equipe.md"]
+        [
+            "archives/sauvegarde.tar.gz",
+            "archives/sauvegarde.tar.gz › rapports/bilan.txt",
+            "archives/sauvegarde.tar.gz › rapports/equipe.md"
+        ]
     );
 }
 

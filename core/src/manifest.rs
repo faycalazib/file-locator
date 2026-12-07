@@ -26,7 +26,11 @@ use crate::fsutil::write_atomic;
 /// 9: `.ppt` fast saves, only the live slides (BUG-045); only `.ppt` read again.
 /// 10: Arabic in PDFs as letters, in reading order (BUG-070); PDFs read again,
 ///     and archives and mailboxes, which may hold some.
-const VERSION: u32 = 10;
+/// 11: every file is found by its name (BUG-082); only the files that gave
+///     no document are read again (files never listed before are new to the
+///     next update anyway). Archives already indexed are not unpacked again:
+///     they get their own name document when they change.
+const VERSION: u32 = 11;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStamp {
@@ -84,14 +88,22 @@ impl Manifest {
             });
             manifest.version = 10;
         }
+        if manifest.version == 10 {
+            manifest.reread_stamps(|_, stamp| stamp.docs == 0);
+            manifest.version = 11;
+        }
         (manifest.version == VERSION).then_some(manifest)
     }
 
     /// Files for which `which` is true no longer match their stamp: the next
     /// update reads them again (and replaces their documents).
     fn reread(&mut self, which: impl Fn(&Path) -> bool) {
+        self.reread_stamps(|path, _| which(path));
+    }
+
+    fn reread_stamps(&mut self, which: impl Fn(&Path, &FileStamp) -> bool) {
         for (path, stamp) in &mut self.files {
-            if which(Path::new(path)) {
+            if which(Path::new(path), stamp) {
                 stamp.modified = 0;
             }
         }
@@ -110,9 +122,14 @@ impl Manifest {
             .filter(move |path| is_within(path, dir))
     }
 
-    /// Bytes of the files that gave at least one document.
+    /// Bytes of the files whose content was read: not the ones only found by
+    /// their name (video, audio, other, unreadable: BUG-082).
     pub fn indexed_bytes(&self) -> u64 {
-        self.files.values().filter(|s| s.docs > 0).map(|s| s.size).sum()
+        self.files
+            .iter()
+            .filter(|(path, s)| s.docs > 0 && s.skipped.is_none() && !FileKind::of_file(Path::new(path)).name_only())
+            .map(|(_, s)| s.size)
+            .sum()
     }
 
     pub fn doc_count(&self) -> u64 {
@@ -151,11 +168,13 @@ mod tests {
         for (path, docs) in [(r"D:\a\x.txt", 1), (r"D:\a\sub\y.zip", 3), (r"D:\ab\z.txt", 1), (r"D:\b.txt", 0)] {
             m.files.insert(path.to_owned(), stamp(docs, (docs == 0).then_some("unreadable")));
         }
+        // Found by its name only: not counted as read bytes (BUG-082).
+        m.files.insert(r"D:\film.mp4".to_owned(), stamp(1, None));
         let inside: Vec<_> = m.under(r"D:\a").cloned().collect();
         assert_eq!(inside, [r"D:\a\sub\y.zip", r"D:\a\x.txt"]);
         assert_eq!(m.under(r"D:\a\x.txt").count(), 1);
-        assert_eq!(m.doc_count(), 5);
-        assert_eq!(m.indexed_bytes(), 30);
+        assert_eq!(m.doc_count(), 6);
+        assert_eq!(m.indexed_bytes(), 30, "the film is not read");
         assert_eq!(m.skipped().get("unreadable"), Some(&1));
         assert!(is_within(r"D:\a\b", r"D:\"));
         assert!(!is_within(r"D:\ab", r"D:\a"));
@@ -182,6 +201,14 @@ mod tests {
         assert_eq!(m.files[r"D:\a\neuf.pptx"].modified, 1, "untouched");
         assert_eq!(m.files[r"D:\a\livre.pdf"].modified, 0, "9 → 10: PDFs read again");
         assert_eq!(m.files[r"D:\a\livres.zip"].modified, 0, "9 → 10: and archives, which may hold PDFs");
+        // 10 → 11 (BUG-082): what gave no document gets its name document.
+        let mut v10 = Manifest { version: 10, files: BTreeMap::new() };
+        v10.files.insert(r"D:\a\protege.pdf".into(), stamp(0, Some("encrypted")));
+        v10.files.insert(r"D:\a\notes.txt".into(), stamp(1, None));
+        v10.save(&path).unwrap();
+        let m = Manifest::load(&path).expect("kept, not rebuilt");
+        assert_eq!(m.files[r"D:\a\protege.pdf"].modified, 0, "read again");
+        assert_eq!(m.files[r"D:\a\notes.txt"].modified, 1, "untouched");
         // Older versions: rebuilt.
         Manifest { version: 6, files: BTreeMap::new() }.save(&path).unwrap();
         assert!(Manifest::load(&path).is_none());

@@ -14,6 +14,9 @@ import archive from '../assets/doodles/archive.svg';
 import email from '../assets/doodles/email.svg';
 import folderIcon from '../assets/doodles/folder.svg';
 import image from '../assets/doodles/image.svg';
+import video from '../assets/doodles/video.svg';
+import audio from '../assets/doodles/audio.svg';
+import misc from '../assets/doodles/misc.svg';
 
 export { default as magnifier } from '../assets/doodles/magnifier.svg';
 export { default as gem } from '../assets/doodles/gem.svg';
@@ -25,4 +28,4 @@ export { default as warning } from '../assets/doodles/warning.svg';
 export { default as folder } from '../assets/doodles/folder.svg';
 export { default as sparkles } from '../assets/doodles/sparkles.svg';
 
-export const kindIcon: Record<ResultKind, string> = { pdf, word, excel, powerpoint, text, code, archive, email, image, folder: folderIcon };
+export const kindIcon: Record<ResultKind, string> = { pdf, word, excel, powerpoint, text, code, archive, email, image, video, audio, misc, folder: folderIcon };

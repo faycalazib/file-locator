@@ -113,7 +113,7 @@ struct Criteria {
     /// File names: `*.pdf; invoice-*`, `!draft*` to exclude, or `/regex/`.
     #[arg(long, value_name = "PATTERN")]
     name: Option<String>,
-    /// Kinds: pdf, word, excel, powerpoint, text, code, archive, email, image.
+    /// Kinds: pdf, word, excel, powerpoint, text, code, archive, email, image, video, audio, misc (other files).
     #[arg(long, value_delimiter = ',', value_name = "KIND")]
     kind: Vec<String>,
     /// Document languages: en, fr, es, ar.

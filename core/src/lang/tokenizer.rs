@@ -25,18 +25,49 @@ pub enum Folding {
 #[derive(Clone)]
 pub struct WordTokenizer {
     folding: Folding,
+    /// Also emit the pieces of a word joined by "_" (index side, BUG-082).
+    parts: bool,
     token: Token,
 }
 
 impl WordTokenizer {
+    /// Whole words only: the words of a search, the highlighter.
     pub fn new(folding: Folding) -> Self {
-        Self { folding, token: Token::default() }
+        Self { folding, parts: false, token: Token::default() }
+    }
+
+    /// For the index: a word joined by "_" ("Bloons_Supermonkey_2") is kept
+    /// whole and its pieces ("bloons", "supermonkey", "2") are added at the
+    /// same position, so `supermonkey` finds it and `facture_2024` still
+    /// finds the whole word (phrases keep their positions).
+    pub fn with_parts(folding: Folding) -> Self {
+        Self { folding, parts: true, token: Token::default() }
     }
 }
 
 /// Letters, digits, combining marks and connector punctuation ("_") form words.
 pub(crate) fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || is_combining_mark(c)
+}
+
+/// The pieces of a word joined by "_", as byte ranges in `word`; empty when
+/// it has fewer than two (`_init_` has one: "init").
+pub fn compound_parts(word: &str) -> Vec<std::ops::Range<usize>> {
+    if !word.contains('_') {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, _) in word.match_indices('_').chain(std::iter::once((word.len(), ""))) {
+        if i > start {
+            parts.push(start..i);
+        }
+        start = i + 1;
+    }
+    if parts.len() < 2 {
+        parts.clear();
+    }
+    parts
 }
 
 fn is_combining_mark(c: char) -> bool {
@@ -53,6 +84,10 @@ pub struct WordTokenStream<'a> {
     text: &'a str,
     cursor: usize,
     folding: Folding,
+    parts: bool,
+    /// Pieces of the last word joined by "_" still to emit (byte ranges in
+    /// `text`, last one first).
+    pending: Vec<std::ops::Range<usize>>,
     token: &'a mut Token,
 }
 
@@ -61,23 +96,14 @@ impl Tokenizer for WordTokenizer {
 
     fn token_stream<'a>(&'a mut self, text: &'a str) -> WordTokenStream<'a> {
         self.token.reset();
-        WordTokenStream { text, cursor: 0, folding: self.folding, token: &mut self.token }
+        WordTokenStream { text, cursor: 0, folding: self.folding, parts: self.parts, pending: Vec::new(), token: &mut self.token }
     }
 }
 
-impl TokenStream for WordTokenStream<'_> {
-    fn advance(&mut self) -> bool {
-        let rest = &self.text[self.cursor..];
-        let Some(start_rel) = rest.find(is_word_char) else {
-            self.cursor = self.text.len();
-            return false;
-        };
-        let start = self.cursor + start_rel;
-        let end = self.text[start..]
-            .find(|c: char| !is_word_char(c))
-            .map_or(self.text.len(), |e| start + e);
-        self.cursor = end;
-
+impl WordTokenStream<'_> {
+    /// Sets the token to `text[start..end]`, normalized; `false` when it
+    /// folds to nothing (a word made only of marks).
+    fn set(&mut self, start: usize, end: usize) -> bool {
         let raw = &self.text[start..end];
         self.token.text.clear();
         match self.folding {
@@ -86,12 +112,39 @@ impl TokenStream for WordTokenStream<'_> {
         }
         self.token.offset_from = start;
         self.token.offset_to = end;
-        self.token.position = self.token.position.wrapping_add(1);
-        // A word made only of marks folds to nothing: skip it.
-        if self.token.text.is_empty() {
-            return self.advance();
+        !self.token.text.is_empty()
+    }
+}
+
+impl TokenStream for WordTokenStream<'_> {
+    fn advance(&mut self) -> bool {
+        // The pieces of the previous word, at its position.
+        while let Some(part) = self.pending.pop() {
+            if self.set(part.start, part.end) {
+                return true;
+            }
         }
-        true
+        loop {
+            let rest = &self.text[self.cursor..];
+            let Some(start_rel) = rest.find(is_word_char) else {
+                self.cursor = self.text.len();
+                return false;
+            };
+            let start = self.cursor + start_rel;
+            let end = self.text[start..]
+                .find(|c: char| !is_word_char(c))
+                .map_or(self.text.len(), |e| start + e);
+            self.cursor = end;
+            self.token.position = self.token.position.wrapping_add(1);
+            if self.parts {
+                self.pending = compound_parts(&self.text[start..end]).into_iter().rev().map(|r| start + r.start..start + r.end).collect();
+            }
+            // A word made only of marks folds to nothing: skip it.
+            if self.set(start, end) {
+                return true;
+            }
+            self.pending.clear();
+        }
     }
 
     fn token(&self) -> &Token {
@@ -148,5 +201,34 @@ mod tests {
         let t = tokens(Folding::Full, "facture_2024-117.xlsx");
         let words: Vec<_> = t.iter().map(|x| x.0.as_str()).collect();
         assert_eq!(words, ["facture_2024", "117", "xlsx"]);
+    }
+
+    /// BUG-082: "supermonkey" must find "Bloons_Supermonkey_2_v1.8.3.apks".
+    #[test]
+    fn the_index_also_keeps_the_pieces_of_words_joined_by_underscores() {
+        let text = "Bloons_Supermonkey_2_v1.8.3";
+        let mut tokenizer = WordTokenizer::with_parts(Folding::Full);
+        let mut stream = tokenizer.token_stream(text);
+        let mut out = Vec::new();
+        while stream.advance() {
+            let t = stream.token();
+            out.push((t.text.clone(), &text[t.offset_from..t.offset_to], t.position));
+        }
+        assert_eq!(
+            out,
+            [
+                ("bloons_supermonkey_2_v1".to_owned(), "Bloons_Supermonkey_2_v1", 0),
+                ("bloons".to_owned(), "Bloons", 0),
+                ("supermonkey".to_owned(), "Supermonkey", 0),
+                ("2".to_owned(), "2", 0),
+                ("v1".to_owned(), "v1", 0),
+                ("8".to_owned(), "8", 1),
+                ("3".to_owned(), "3", 2),
+            ]
+        );
+        // Searches keep whole words: "facture_2024" stays one word.
+        assert_eq!(tokens(Folding::Full, "facture_2024").len(), 1);
+        assert!(compound_parts("_init_").is_empty(), "one piece only: nothing more to index");
+        assert_eq!(compound_parts("a__b"), [0..1, 3..4]);
     }
 }

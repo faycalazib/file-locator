@@ -162,3 +162,112 @@ fn a_phrase_finds_a_file_by_its_name() {
     assert_eq!(found("2005.k31"), ["2005.k31.i407.n017.txt"], "inside a ZIP");
     assert_eq!(found("\"rapport annuel\""), ["notes.txt"], "a phrase of the text still found");
 }
+
+/// BUG-082: a word inside a name joined by "_" ("Supermonkey"), or inside a
+/// word of the name ("monkey"), finds the file, like in the Explorer; the
+/// whole word still does; an archive's entries do not answer to its name.
+#[test]
+fn a_word_inside_a_file_name_finds_the_file() {
+    use std::io::Write;
+    let root = temp_dir();
+    std::fs::write(root.path().join("Bloons_Supermonkey_2_v1.8.3_notes.txt"), "Liste des niveaux.").unwrap();
+    std::fs::write(root.path().join("facture_2024-117.txt"), "Montant dû : 120 €, payer avant le save_point.").unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(root.path().join("monkey_pack.zip")).unwrap());
+    zip.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"Rien a voir.").unwrap();
+    zip.finish().unwrap();
+    let data = temp_dir();
+    let engine = Engine::open(data.path()).unwrap();
+    let site = engine.add_site("Jeux", vec![root.path().to_string_lossy().into_owned()]).unwrap();
+    engine.index_site(&site.id, &[], &AtomicBool::new(false), &|_| {}).unwrap();
+    let found = |query: &str| -> Vec<String> {
+        let req = prospector_core::SearchRequest { query: query.into(), fuzzy: false, ..Default::default() };
+        let mut names: Vec<String> = engine
+            .search(std::slice::from_ref(&site.id), &req)
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|h| h.path.rsplit(['\\', '/', '›']).next().unwrap().trim().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(found("Supermonkey"), ["Bloons_Supermonkey_2_v1.8.3_notes.txt"]);
+    // Inside a word; the ZIP itself (its own name, BUG-082), not its entry.
+    assert_eq!(found("monkey"), ["Bloons_Supermonkey_2_v1.8.3_notes.txt", "monkey_pack.zip"]);
+    assert_eq!(found("facture_2024"), ["facture_2024-117.txt"], "the whole word");
+    assert_eq!(found("facture"), ["facture_2024-117.txt"]);
+    assert_eq!(found("save"), ["facture_2024-117.txt"], "a piece of a word of the text");
+    assert!(found("Supermonkey -bloons").is_empty(), "an excluded piece excludes");
+}
+
+/// BUG-082: every file is found by its name, even when Prospector reads no
+/// text in it (APK, video, audio); videos and audio have their own family.
+#[test]
+fn files_without_text_are_found_by_their_name() {
+    use std::io::Write;
+    let root = temp_dir();
+    std::fs::write(root.path().join("Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks"), b"PK\x03\x04 not read").unwrap();
+    std::fs::write(root.path().join("Vacances monkey island.mp4"), b"\x00\x00\x00\x18ftypmp42").unwrap();
+    std::fs::write(root.path().join("monkey song.mp3"), b"ID3").unwrap();
+    std::fs::write(root.path().join("notes.txt"), "Rien sur les singes.").unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(root.path().join("photos_monkey.zip")).unwrap());
+    zip.start_file("readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"Rien a voir.").unwrap();
+    zip.finish().unwrap();
+    let data = temp_dir();
+    let engine = Engine::open(data.path()).unwrap();
+    let site = engine.add_site("Jeux", vec![root.path().to_string_lossy().into_owned()]).unwrap();
+    let record = engine.index_site(&site.id, &[], &AtomicBool::new(false), &|_| {}).unwrap();
+    assert_eq!(record.doc_count, 6, "5 files, the ZIP's entry and the ZIP itself");
+    let search = |query: &str, kinds: &[&str]| -> Vec<(String, String)> {
+        let req = prospector_core::SearchRequest {
+            query: query.into(),
+            kinds: kinds.iter().map(|k| (*k).to_owned()).collect(),
+            ..Default::default()
+        };
+        let mut hits: Vec<(String, String)> = engine
+            .search(std::slice::from_ref(&site.id), &req)
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|h| (h.path.rsplit(['\\', '/']).next().unwrap().to_owned(), h.kind))
+            .collect();
+        hits.sort();
+        hits
+    };
+    let pair = |name: &str, kind: &str| (name.to_owned(), kind.to_owned());
+    assert_eq!(search("supermonkey", &[]), [pair("Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks", "misc")]);
+    assert_eq!(
+        search("monkey", &[]),
+        [
+            pair("Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks", "misc"),
+            pair("Vacances monkey island.mp4", "video"),
+            pair("monkey song.mp3", "audio"),
+            pair("photos_monkey.zip", "archive"),
+        ]
+    );
+    assert_eq!(search("monkey", &["video", "audio"]), [pair("Vacances monkey island.mp4", "video"), pair("monkey song.mp3", "audio")]);
+    // The file-name criterion alone sees them too.
+    let req = prospector_core::SearchRequest { name_pattern: "*.apks".into(), ..Default::default() };
+    assert_eq!(engine.search(std::slice::from_ref(&site.id), &req).unwrap().hits.len(), 1);
+    // The preview of a file without text: empty, not an error.
+    let apks = root.path().join("Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks").to_string_lossy().into_owned();
+    assert!(engine.preview(&site.id, &apks, &req).unwrap().lines.iter().all(|l| l.text.is_empty()));
+
+    // Live scan: the same.
+    let live = |query: &str| -> Vec<String> {
+        let target = prospector_core::ScanTarget { site_id: "scan".into(), roots: vec![root.path().to_path_buf()] };
+        let req = prospector_core::SearchRequest { query: query.into(), ..Default::default() };
+        let hits = Mutex::new(Vec::new());
+        prospector_core::live_scan(&[target], &[], &req, &AtomicBool::new(false), &|h| {
+            hits.lock().unwrap().push(h.path.rsplit(['\\', '/']).next().unwrap().to_owned())
+        }, &|_, _| {})
+        .unwrap();
+        let mut hits = hits.into_inner().unwrap();
+        hits.sort();
+        hits
+    };
+    assert_eq!(live("supermonkey"), ["Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks"]);
+    assert_eq!(live("island"), ["Vacances monkey island.mp4"]);
+}

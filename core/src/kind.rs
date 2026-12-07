@@ -17,7 +17,26 @@ pub enum FileKind {
     Email,
     /// Photos, scans, screenshots: their text is read by OCR (lot 5.2).
     Image,
+    /// Films and clips: found by their name only (BUG-082).
+    Video,
+    /// Music, recordings: found by their name only (BUG-082).
+    Audio,
+    /// Any other file (APK, program, disk image…): found by its name only
+    /// (BUG-082). Code `misc`, not `other`: in the UI messages an object
+    /// with an `other` key is a plural form.
+    Other,
 }
+
+/// Families found by their name only: on disk, never inside an archive.
+const VIDEO_EXT: &[&str] = &[
+    "mp4", "m4v", "mkv", "avi", "mov", "wmv", "flv", "f4v", "webm", "mpg", "mpeg", "m2ts", "mts", "3gp", "3g2", "vob", "ogv",
+    "rm", "rmvb", "asf", "divx",
+];
+
+const AUDIO_EXT: &[&str] = &[
+    "mp3", "wav", "flac", "aac", "m4a", "m4b", "ogg", "oga", "opus", "wma", "aif", "aiff", "alac", "ape", "wv", "amr",
+    "mid", "midi",
+];
 
 const TEXT_EXT: &[&str] = &[
     "txt", "md", "markdown", "rst", "log", "csv", "tsv", "json", "jsonl", "xml", "yaml", "yml", "toml", "ini", "cfg",
@@ -44,7 +63,33 @@ impl FileKind {
             FileKind::Archive => "archive",
             FileKind::Email => "email",
             FileKind::Image => "image",
+            FileKind::Video => "video",
+            FileKind::Audio => "audio",
+            FileKind::Other => "misc",
         }
+    }
+
+    /// Family of a file on disk: a readable family ([`FileKind::from_path`]),
+    /// else video, audio, or other. Every file is indexed, at least by its
+    /// name (BUG-082); the entries of an archive keep `from_path` (an archive
+    /// is not unpacked for names nobody reads).
+    pub fn of_file(path: &Path) -> FileKind {
+        if let Some(kind) = FileKind::from_path(path) {
+            return kind;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+        if VIDEO_EXT.contains(&ext.as_str()) {
+            FileKind::Video
+        } else if AUDIO_EXT.contains(&ext.as_str()) {
+            FileKind::Audio
+        } else {
+            FileKind::Other
+        }
+    }
+
+    /// Families whose files are found by their name only (no text).
+    pub fn name_only(self) -> bool {
+        matches!(self, FileKind::Video | FileKind::Audio | FileKind::Other)
     }
 
     pub fn from_code(s: &str) -> Option<FileKind> {
@@ -58,6 +103,9 @@ impl FileKind {
             "archive" => FileKind::Archive,
             "email" => FileKind::Email,
             "image" => FileKind::Image,
+            "video" => FileKind::Video,
+            "audio" => FileKind::Audio,
+            "misc" => FileKind::Other,
             _ => return None,
         })
     }
@@ -82,5 +130,25 @@ impl FileKind {
             e if TEXT_EXT.contains(&e) => FileKind::Text,
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_file_on_disk_has_a_family() {
+        let of = |name: &str| FileKind::of_file(Path::new(name));
+        assert_eq!(of("Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks"), FileKind::Other);
+        assert_eq!(of("Vacances.MP4"), FileKind::Video);
+        assert_eq!(of("chanson.flac"), FileKind::Audio);
+        assert_eq!(of("rapport.pdf"), FileKind::Pdf);
+        assert_eq!(of("app.ts"), FileKind::Code, "a readable family first");
+        assert_eq!(of("LISEZMOI"), FileKind::Other);
+        // Inside an archive, only the readable families.
+        assert_eq!(FileKind::from_path(Path::new("film.mp4")), None);
+        assert!(FileKind::Video.name_only() && !FileKind::Image.name_only());
+        assert_eq!(FileKind::from_code(FileKind::Other.as_str()), Some(FileKind::Other));
     }
 }

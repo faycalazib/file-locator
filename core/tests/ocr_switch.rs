@@ -36,7 +36,8 @@ fn turning_ocr_on_reads_the_images_again() {
     };
 
     ocr::set_enabled(false);
-    assert_eq!(index().doc_count, 1, "OCR off: only the text file");
+    // OCR off: the text file, and the image by its name only (BUG-082).
+    assert_eq!(index().doc_count, 2, "OCR off: the image is not read");
     assert_eq!(found(), 0);
 
     ocr::set_enabled(true);

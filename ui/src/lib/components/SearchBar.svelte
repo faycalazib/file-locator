@@ -17,7 +17,7 @@
     color: ['var(--green)', 'var(--blue)', 'var(--pink)', 'var(--orange)', 'var(--purple)'][i % 5],
   }));
 
-  const KINDS: FileKind[] = ['pdf', 'word', 'excel', 'powerpoint', 'text', 'code', 'archive', 'email', 'image'];
+  const KINDS: FileKind[] = ['pdf', 'word', 'excel', 'powerpoint', 'text', 'code', 'archive', 'email', 'image', 'video', 'audio', 'misc'];
 
   /** Power-user options: universal symbols, meaning carried by the label. */
   const OPTIONS: { key: Exclude<keyof SearchOptions, 'fuzzy'>; glyph: string; label: MessageKey }[] = [

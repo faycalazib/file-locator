@@ -222,7 +222,10 @@
       "archive": "Archives",
       "email": "E-mails",
       "folder": "Dossier",
-      "image": "Images"
+      "image": "Images",
+      "video": "Vidéos",
+      "audio": "Audio",
+      "misc": "Autres fichiers"
     },
     "size": "Taille",
     "sizes": {
@@ -394,6 +397,8 @@
     "loading": "Chargement…",
     "skipped": "Lignes non affichées",
     "folder": "C’est un dossier. « Ouvrir » l’affiche dans l’Explorateur.",
+    "nameOnly": "Prospector ne lit pas le contenu de ce type de fichier : il a été trouvé par son nom.",
+    "noText": "Aucun texte n’a pu être lu dans ce fichier : il a été trouvé par son nom.",
     "openAtLine": "Ouvrir à la ligne {line}",
     "openAtLineHint": "Dans votre éditeur de code (Réglages → Intégration Windows)",
     "lineLink": "Ouvrir à la ligne {line} dans l’éditeur",

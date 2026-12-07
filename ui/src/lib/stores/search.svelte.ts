@@ -1024,7 +1024,7 @@ function loadRecents(): string[] {
   }
 }
 
-const KINDS: readonly ResultKind[] = ['pdf', 'word', 'excel', 'powerpoint', 'text', 'code', 'archive', 'email', 'image', 'folder'];
+const KINDS: readonly ResultKind[] = ['pdf', 'word', 'excel', 'powerpoint', 'text', 'code', 'archive', 'email', 'image', 'video', 'audio', 'misc', 'folder'];
 const LANGS: readonly DocLang[] = ['en', 'fr', 'es', 'ar', 'und'];
 
 export function fromHitDto(dto: HitDto): SearchHit {

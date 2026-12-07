@@ -115,9 +115,9 @@ fn counts_include_inner_documents_and_skip_the_bomb() {
     // 13 (Étape 1) + xlsx + pptx + 3 zip entries + 2 msg; Empty.pst has no message.
     // Étape 3: 2 rar entries + 2 7z entries (the binary one is skipped).
     // Lot 5.2: 3 images and a scanned PDF read by OCR (Windows only).
-    let ocr = if prospector_core::extract::ocr::enabled() { 4 } else { 0 };
-    // Lots 5.3 and 5.4: 28 more documents (see tests/engine.rs).
-    assert_eq!(site.doc_count, 54 + ocr, "skipped: {:?}", site.skipped);
+    // Lots 5.3 and 5.4: 28 more documents; BUG-082: every file is found by
+    // its name, 73 with or without OCR (see tests/engine.rs).
+    assert_eq!(site.doc_count, 73, "skipped: {:?}", site.skipped);
     assert!(hits(q("zeros")).is_empty());
 }
 
@@ -138,7 +138,15 @@ fn regular_expressions() {
 
 #[test]
 fn whole_word_option() {
-    assert!(hits(q("contra")).is_empty());
+    // `ab` (whole words) applies to the text; a file name is searched like
+    // in the Explorer, a word inside a word of the name (BUG-082).
+    let whole = hits(q("contra"));
+    assert!(
+        rels(&whole).iter().all(|p| p.rsplit('/').next().unwrap().to_lowercase().contains("contra")),
+        "only by their name: {:?}",
+        rels(&whole)
+    );
+    assert!(whole.iter().all(|h| h.match_count == 0), "nothing marked in the text");
     let partial = hits(SearchRequest { query: "contra".into(), whole_word: false, ..Default::default() });
     assert!(rels(&partial).contains(&"fr/notes-contrat.txt".to_owned()), "{:?}", rels(&partial));
 }

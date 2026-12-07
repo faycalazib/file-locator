@@ -144,8 +144,8 @@
 
 ### 4.3 bis Publication de la 1.0.0 (16/10/2026)
 
-- [ ] 👤 `.\scripts\release.ps1` : vérifications vertes, commit, push, tag `v1.0.0` ; l'action « Release » de GitHub finit sans erreur.
-- [ ] 👤 Le brouillon de publication contient l'installeur `Prospector_1.0.0_x64-setup.exe`, les 4 MSI, `Prospector_1.0.0_x64-portable.zip` et `latest.json` ; « Publish release ».
+- [x] 👤 `.\scripts\release.ps1` : vérifications vertes, commit, push, tag `v1.0.0` ; l'action « Release » de GitHub finit sans erreur. (16/10/2026 : après BUG-079, BUG-080 (script) et BUG-081 (test OCR arabe sur le serveur de GitHub), « Release #2 » réussie.)
+- [x] Le brouillon de publication contient l'installeur `Prospector_1.0.0_x64-setup.exe`, les 4 MSI, `Prospector_1.0.0_x64-portable.zip` et `latest.json` ; « Publish release ». (Vérifié le 16/10/2026 avec `gh release view` : les 6 fichiers, leurs `.sig` et `latest.json` ; le clic sur « Publish release » reste à faire par l'utilisateur.)
 - [ ] 👤 La page de téléchargement (GitHub Pages) : le bouton propose la 1.0.0 avec sa taille, le lien « Version portable » télécharge le ZIP ; le guide s'ouvre dans les 4 langues.
 - [ ] 👤 L'installeur téléchargé s'installe (avertissement de Windows : « Informations complémentaires → Exécuter quand même ») ; le ZIP portable se lance depuis un dossier de D:.
 
@@ -505,3 +505,23 @@ Livré en « expérimental » dans la v0.1.0 (décision de l'utilisateur, 16/10/
 
 - [ ] 👤 Sur un de tes vrais dossiers (quelques milliers de documents Word / PDF) : noter la durée affichée avant de cocher « Sens », puis la durée réelle du calcul ; me donner les deux chiffres (et le nombre de cœurs du PC).
 - [x] 👤 Pendant le calcul : le PC reste-t-il fluide (navigation, bureautique) ? (15/10/2026 : oui, aucun ralentissement, en rythme normal comme économe, selon l'utilisateur.)
+
+## 1.1.0 — Recherche par le nom de fichier (BUG-082)
+
+> 👤 Installer `Prospector_1.1.0_x64-setup.exe` par-dessus la 1.0.0 (ou relancer `pnpm tauri dev`). Vérifier d'abord : Réglages → la version affichée est 1.1.0, les sites et recherches enregistrées sont toujours là. À la première recherche, chaque site est réécrit une fois avec les nouveaux mots (à partir du texte déjà stocké, sans relire les fichiers) : cette première recherche peut prendre plus de temps. Puis lancer une mise à jour de chaque site (ou attendre le suivi en direct) : les fichiers jamais indexés (vidéos, APK…) y entrent par leur nom.
+
+- [x] La première recherche après la mise à jour aboutit (pas d'erreur) ; les suivantes sont aussi rapides qu'avant. (07/12/2026, installateur 1.1.0, selon l'utilisateur.)
+- [x] Après la mise à jour du site **APKs** : `Supermonkey` trouve `Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks` (type « Autres fichiers »). (07/12/2026 : « ça marche, je l'ai trouvé ».)
+- [ ] `monkey` le trouve aussi (un morceau de mot du nom, comme dans l'Explorateur) ; `bloons` aussi.
+- [ ] `facture_2024` (mot entier avec `_`) trouve toujours un fichier qui le contient ; `facture` aussi.
+- [ ] Un mot de 1 ou 2 lettres (`de`, `v8`) ne ramène pas tous les fichiers dont le nom le contient.
+- [ ] Le nombre de documents des sites a augmenté (vidéos, musiques, APK, programmes comptés) ; le nombre de fichiers illisibles est inchangé.
+- [ ] Pastilles **Vidéos**, **Audio**, **Autres fichiers** à côté de « Images », avec leur compteur ; un clic filtre bien ce type.
+- [ ] Site **Videos** : un mot du nom d'une vidéo la trouve, avec l'icône pellicule ; une musique avec l'icône note.
+- [ ] Aperçu d'une vidéo / d'un APK : la note « Prospector ne lit pas le contenu de ce type de fichier : il a été trouvé par son nom. » ; « Ouvrir » et « Afficher dans le dossier » marchent.
+- [ ] Aperçu d'un PDF protégé ou abîmé : « Aucun texte n'a pu être lu dans ce fichier : il a été trouvé par son nom. »
+- [ ] Une archive est trouvée par son propre nom (après sa prochaine modification si elle était déjà indexée), ses documents toujours avec `archive.zip › …`.
+- [ ] Scan direct sur le dossier APKs : `Supermonkey` trouve aussi le fichier.
+- [ ] Avec `Aa` : `Supermonkey` trouve le fichier, `SUPERMONKEY` non.
+- [ ] En arabe : les trois pastilles et les deux notes de l'aperçu sont traduites et dans le bon sens.
+- [ ] Ligne de commande : `prospector-cli search supermonkey --kind misc` trouve le fichier.

@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::crawler::{crawl_each, crawl_folders, Exclusions, FileEntry};
 use crate::disk::{Facts, HIDDEN};
 use crate::error::Result;
-use crate::extract::{is_container, INNER_SEP};
+use crate::extract::{is_container, with_file_doc, INNER_SEP};
 use crate::pipeline::{process_stream, SLOW_FILE};
 use crate::highlight::snippets;
 use crate::lang::{detect, DocLang};
@@ -147,7 +147,10 @@ pub fn live_scan(
                     cancel_if_full(cancel);
                     return;
                 }
-                if let Ok(docs) = extracted {
+                {
+                    // A file that gives no text (video, audio, other,
+                    // unreadable) is still found by its name (BUG-082).
+                    let (docs, _) = with_file_doc(file.kind, extracted);
                     let file_path = file.path.to_string_lossy();
                     let container = file_name(&file.path);
                     for doc in docs {
@@ -183,13 +186,14 @@ pub fn live_scan(
                             continue;
                         }
                         // Its own name counts, as in the index, where every word
-                        // or phrase is looked for in `body` and `name` (BUG-077);
+                        // or phrase is looked for in `body` and `name` (BUG-077),
+                        // a word possibly inside a word of the name (BUG-082);
                         // not with LINES, which counts the lines of the text.
                         let own_name = doc.inner.as_deref().map_or(container.as_str(), inner_name);
                         let accepted = if parsed.lines.is_some() {
                             logic.accepts(&doc.text, lang)
                         } else {
-                            logic.accepts(&format!("{own_name}\n{}", doc.text), lang)
+                            logic.accepts_named(own_name, &doc.text, lang)
                         };
                         if !accepted {
                             continue;

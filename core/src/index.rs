@@ -182,10 +182,12 @@ pub fn document(f: &Fields, parts: &DocParts) -> TantivyDocument {
     document
 }
 
-/// Rewrites an index made with an older schema from what it stores (path,
-/// name, kind, language, size, date, text): the other fields are derived,
-/// the creation date is read on the disk (the modification date if the file
-/// is gone). The new index is written aside, then takes the old one's place.
+/// Rewrites an index made with an older schema (a new field, or new
+/// analyzers: BUG-082) from what it stores (path, name, kind, language,
+/// size, dates, text): the other fields are derived, the creation date is
+/// read on the disk when the old index has none (the modification date if
+/// the file is gone). The new index is written aside, then takes the old
+/// one's place.
 fn migrate(dir: &Path, schema: &Schema, fields: &Fields) -> Result<Index> {
     use tantivy::schema::Value;
     use tantivy::DocAddress;
@@ -202,6 +204,8 @@ fn migrate(dir: &Path, schema: &Schema, fields: &Fields) -> Result<Index> {
         field("modified")?,
         field("body")?,
     );
+    // Since lot 5.8 the index stores the creation date: no disk read.
+    let stored_created = old_schema.get_field("created").ok();
     let reader = old.reader()?;
     let searcher = reader.searcher();
 
@@ -221,7 +225,10 @@ fn migrate(dir: &Path, schema: &Schema, fields: &Fields) -> Result<Index> {
             let doc_path = text(path);
             let (file, inner) = split_inner(&doc_path);
             let doc_modified = number(modified);
-            let created = Facts::read(Path::new(file)).map_or(doc_modified, |f| f.created);
+            let created = match stored_created {
+                Some(created) => number(created),
+                None => Facts::read(Path::new(file)).map_or(doc_modified, |f| f.created),
+            };
             let parts = DocParts {
                 path: &doc_path,
                 file,
@@ -309,24 +316,77 @@ mod tests {
     use tantivy::schema::Value;
     use tantivy::Term;
 
-    /// The schema of lot 5.7: no `created`.
-    fn previous_schema() -> Schema {
+    /// The schema of lot 5.7 (no `created`), or of version 1.0.0 (`created`;
+    /// analyzers without the pieces of words joined by "_", BUG-082).
+    fn previous_schema(with_created: bool) -> Schema {
         let mut b = Schema::builder();
         let number = NumericOptions::default().set_indexed().set_stored().set_fast();
-        let stem = |lang: DocLang| text(&lang.analyzer_name(), IndexRecordOption::WithFreqs, false);
+        let stem = |lang: DocLang| text(&format!("stem_{}", lang.code()), IndexRecordOption::WithFreqs, false);
         b.add_text_field("path", STRING | STORED);
         b.add_text_field("file", STRING);
-        b.add_text_field("name", text(GENERIC, IndexRecordOption::WithFreqsAndPositions, true));
+        b.add_text_field("name", text("generic", IndexRecordOption::WithFreqsAndPositions, true));
         b.add_text_field("name_raw", STRING);
-        b.add_text_field("kind", STRING | STORED);
-        b.add_text_field("lang", STRING | STORED);
+        for raw in ["kind", "lang"] {
+            if with_created {
+                b.add_text_field(raw, STRING | STORED | FAST);
+            } else {
+                b.add_text_field(raw, STRING | STORED);
+            }
+        }
         b.add_u64_field("size", number.clone());
-        b.add_u64_field("modified", number);
-        b.add_text_field("body", text(GENERIC, IndexRecordOption::WithFreqsAndPositions, true));
+        b.add_u64_field("modified", number.clone());
+        if with_created {
+            b.add_u64_field("created", number);
+        }
+        b.add_text_field("body", text("generic", IndexRecordOption::WithFreqsAndPositions, true));
         for lang in [DocLang::En, DocLang::Fr, DocLang::Es, DocLang::Ar] {
             b.add_text_field(&format!("stem_{}", lang.code()), stem(lang));
         }
         b.build()
+    }
+
+    /// An index of a previous version, with its analyzers of that time.
+    fn previous_index(dir: &Path, with_created: bool) -> (Index, Schema) {
+        let schema = previous_schema(with_created);
+        let index = Index::create_in_dir(dir, schema.clone()).unwrap();
+        index.tokenizers().register("generic", lang::generic_analyzer());
+        for lang in DocLang::STEMMED {
+            index.tokenizers().register(&format!("stem_{}", lang.code()), lang::stem_analyzer(lang));
+        }
+        (index, schema)
+    }
+
+    /// BUG-082: an index of 1.0.0 is rewritten with the new analyzers, its
+    /// creation dates kept as stored (no disk read).
+    #[test]
+    fn an_index_of_1_0_0_gets_the_pieces_of_words_joined_by_underscores() {
+        let root = crate::test_tmp();
+        let file = root.path().join("Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks").to_string_lossy().into_owned();
+        let dir = root.path().join("index");
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let (index, schema) = previous_index(&dir, true);
+            let mut writer: tantivy::IndexWriter = index.writer(20_000_000).unwrap();
+            let f = |n: &str| schema.get_field(n).unwrap();
+            let name = "Bloons_Supermonkey_2_v1.8.3_arm64-v8a.apks";
+            writer
+                .add_document(doc!(
+                    f("path") => file.as_str(), f("file") => file.as_str(), f("name") => name, f("name_raw") => name,
+                    f("kind") => "other", f("lang") => "und", f("size") => 10u64, f("modified") => 1_000u64,
+                    f("created") => 500u64, f("body") => "save_game_data",
+                ))
+                .unwrap();
+            writer.commit().unwrap();
+        }
+        let site = SiteIndex::open_or_create(&dir).unwrap();
+        let f = site.fields;
+        let searcher = site.reader.searcher();
+        let count = |field, word: &str| searcher.search(&TermQuery::new(Term::from_field_text(field, word), IndexRecordOption::Basic), &Count).unwrap();
+        assert_eq!(count(f.name, "supermonkey"), 1, "a piece of the name");
+        assert_eq!(count(f.name, "bloons_supermonkey_2_v1"), 1, "the whole word too");
+        assert_eq!(count(f.body, "game"), 1, "pieces of the text too");
+        let by_file = TermQuery::new(Term::from_field_text(f.file, &file), IndexRecordOption::Basic);
+        assert_eq!(created_of(&site, &by_file), Some(500), "stored date kept (the file does not exist)");
     }
 
     fn created_of(site: &SiteIndex, query: &TermQuery) -> Option<u64> {
@@ -347,9 +407,7 @@ mod tests {
         let dir = root.path().join("index");
         std::fs::create_dir_all(&dir).unwrap();
         {
-            let schema = previous_schema();
-            let index = Index::create_in_dir(&dir, schema.clone()).unwrap();
-            lang::register(index.tokenizers());
+            let (index, schema) = previous_index(&dir, false);
             let mut writer: tantivy::IndexWriter = index.writer(20_000_000).unwrap();
             let f = |n: &str| schema.get_field(n).unwrap();
             for (path, on_disk, name) in [(file.as_str(), file.as_str(), "contrat.txt"), (inner.as_str(), absent.as_str(), "notes.txt")] {

@@ -20,7 +20,7 @@ use tantivy::{IndexWriter, TantivyDocument, Term};
 use crate::crawler::{crawl, file_entry, is_reachable, Exclusions, FileEntry};
 use crate::error::{CoreError, Result};
 use crate::fsutil::write_atomic;
-use crate::extract::{extract_one, split_inner, ExtractedDoc, SkipReason, INNER_SEP};
+use crate::extract::{extract_one, split_inner, with_file_doc, ExtractedDoc, SkipReason, INNER_SEP};
 use crate::pipeline::{process_files_watched, SLOW_FILE};
 use crate::kind::FileKind;
 use crate::lang::DocLang;
@@ -723,28 +723,27 @@ impl Engine {
         };
         process_files_watched(&mut changed, cancel, SLOW_FILE, slow, |file, extracted| {
             let file_path = file.path.to_string_lossy();
-            let (docs, skipped) = match extracted {
-                Ok(docs) => {
-                    let file_name = file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let mut added = 0;
-                    for extracted in docs {
-                        let (path, name) = match &extracted.inner {
-                            Some(inner) => (
-                                format!("{file_path}{INNER_SEP}{inner}"),
-                                inner.rsplit([' ', '/', '›']).next().unwrap_or(inner).to_owned(),
-                            ),
-                            None => (file_path.clone().into_owned(), file_name.clone()),
-                        };
-                        let document = build_document(&f, &path, &name, &extracted, file);
-                        if writer.add_document(document).is_ok() {
-                            added += 1;
-                        }
-                    }
-                    (added, None)
+            // Every file is found at least by its name, even unread (BUG-082).
+            let (extracted, failure) = with_file_doc(file.kind, extracted);
+            let file_name = file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let mut docs = 0;
+            for extracted in extracted {
+                let (path, name) = match &extracted.inner {
+                    Some(inner) => (
+                        format!("{file_path}{INNER_SEP}{inner}"),
+                        inner.rsplit([' ', '/', '›']).next().unwrap_or(inner).to_owned(),
+                    ),
+                    None => (file_path.clone().into_owned(), file_name.clone()),
+                };
+                let document = build_document(&f, &path, &name, &extracted, file);
+                if writer.add_document(document).is_ok() {
+                    docs += 1;
                 }
+            }
+            let skipped = match failure {
                 // Formats that are simply not supported yet are not failures.
-                Err(SkipReason::Unsupported) => (0, None),
-                Err(reason) => (0, serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_owned))),
+                None | Some(SkipReason::Unsupported) => None,
+                Some(reason) => serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_owned)),
             };
             let stamp = FileStamp { size: file.size, modified: file.modified, docs, skipped, ocr: crate::extract::ocr::enabled() };
             lock(&stamps).push((file_path.into_owned(), stamp));
@@ -1111,8 +1110,13 @@ impl Engine {
 fn read_from_disk(path: &str) -> Result<(String, DocLang, String)> {
     let not_found = || CoreError::FileNotIndexed { path: path.to_owned() };
     let (file, inner) = split_inner(path);
-    let kind = FileKind::from_path(Path::new(file)).ok_or_else(not_found)?;
-    let doc = extract_one(Path::new(file), kind, inner).map_err(|_| not_found())?;
+    let kind = FileKind::of_file(Path::new(file));
+    let doc = match extract_one(Path::new(file), kind, inner) {
+        Ok(doc) => doc,
+        // A file found by its name only (video, APK…, BUG-082): no text.
+        Err(_) if inner.is_none() && Path::new(file).is_file() => ExtractedDoc::name_only(kind),
+        Err(_) => return Err(not_found()),
+    };
     let lang = detect(&doc.text);
     Ok((doc.text, lang, doc.kind.as_str().to_owned()))
 }

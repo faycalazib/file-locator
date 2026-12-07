@@ -170,9 +170,8 @@ pub fn crawl_each(
             if exclusions.is_excluded(path) {
                 return WalkState::Continue;
             }
-            let Some(kind) = FileKind::from_path(path) else {
-                return WalkState::Continue;
-            };
+            // Every file, at least by its name (BUG-082).
+            let kind = FileKind::of_file(path);
             let Ok(meta) = entry.metadata() else {
                 return WalkState::Continue;
             };
@@ -291,9 +290,9 @@ pub fn is_reachable(path: &Path, root: &Path, exclusions: &Exclusions) -> bool {
 }
 
 /// The entry of one file as a crawl from `root` would list it; `None` if the
-/// crawl would skip it (hidden, excluded, unknown family, not a file).
+/// crawl would skip it (hidden, excluded, not a file).
 pub fn file_entry(path: &Path, root: &Path, exclusions: &Exclusions) -> Option<FileEntry> {
-    let kind = FileKind::from_path(path)?;
+    let kind = FileKind::of_file(path);
     let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
     is_reachable(path, root, exclusions).then(|| FileEntry {
         path: path.to_path_buf(),

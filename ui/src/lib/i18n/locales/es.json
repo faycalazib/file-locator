@@ -222,7 +222,10 @@
       "archive": "Archivos comprimidos",
       "email": "Correos",
       "folder": "Carpeta",
-      "image": "Imágenes"
+      "image": "Imágenes",
+      "video": "Vídeos",
+      "audio": "Audio",
+      "misc": "Otros archivos"
     },
     "size": "Tamaño",
     "sizes": {
@@ -394,6 +397,8 @@
     "loading": "Cargando…",
     "skipped": "Líneas omitidas",
     "folder": "Es una carpeta. «Abrir» la muestra en el Explorador.",
+    "nameOnly": "Prospector no lee el contenido de este tipo de archivo: se encontró por su nombre.",
+    "noText": "No se pudo leer ningún texto en este archivo: se encontró por su nombre.",
     "openAtLine": "Abrir en la línea {line}",
     "openAtLineHint": "En su editor de código (Ajustes → Integración con Windows)",
     "lineLink": "Abrir en la línea {line} en el editor",
